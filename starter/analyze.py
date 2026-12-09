@@ -1,3 +1,5 @@
+import copy
+import json
 from dataclasses import dataclass
 
 
@@ -14,6 +16,11 @@ class Cluster:
     split: str = "dev"
 
 
+def _require_dev(row, where):
+    if not isinstance(row, dict) or row.get("split") != "dev":
+        raise SplitError(f"{where}: split phải là dev")
+
+
 def load_dev_trace(path: str) -> list[dict]:
     """Đọc tệp UTF-8 JSONL tại path, trả danh sách object theo thứ tự tệp.
 
@@ -23,7 +30,32 @@ def load_dev_trace(path: str) -> list[dict]:
 
     Xem docs/GUIDE.md § CP1, docs/CONTRACTS.md § Tác vụ và trace.
     """
-    raise NotImplementedError("TODO T1: load_dev_trace")
+    rows = []
+    with open(path, encoding="utf-8") as stream:
+        for number, line in enumerate(stream, 1):
+            if not line.strip():
+                continue
+            try:
+                row = json.loads(line)
+            except json.JSONDecodeError as exc:
+                raise ValueError(f"Dòng {number}: JSON lỗi") from exc
+            _require_dev(row, f"Dòng {number}")
+            rows.append(row)
+    return rows
+
+
+def _failing_test_events(row):
+    """Các event test_result bị trượt của một row, theo thứ tự trace."""
+    return [event for event in row.get("events") or []
+            if isinstance(event, dict) and event.get("type") == "test_result" and event.get("passed") is False]
+
+
+def _first_tag(row):
+    """Tag lỗi đầu tiên: ưu tiên failed_tags của row, rồi của event trượt đầu tiên."""
+    for tags in [row.get("failed_tags")] + [event.get("failed_tags") for event in _failing_test_events(row)]:
+        if tags:
+            return str(tags[0])
+    return None
 
 
 def cluster_failures(rows: list[dict], min_size: int = 3) -> list[Cluster]:
@@ -38,4 +70,26 @@ def cluster_failures(rows: list[dict], min_size: int = 3) -> list[Cluster]:
 
     Xem docs/GUIDE.md § CP1, docs/CONTRACTS.md § Hàm học viên.
     """
-    raise NotImplementedError("TODO T1: cluster_failures")
+    if isinstance(min_size, bool) or not isinstance(min_size, int) or min_size < 1:
+        raise ValueError("min_size phải là số nguyên >= 1")
+    for index, row in enumerate(rows):
+        _require_dev(row, f"Row {index}")
+
+    groups: dict[str, dict] = {}
+    for row in rows:
+        if row.get("passed") is not False:
+            continue
+        tag = _first_tag(row)
+        if not row.get("family") or tag is None or not row.get("task_id"):
+            continue
+        group = groups.setdefault(f"{row['family']}:{tag}", {"task_ids": [], "evidence": []})
+        task_id = row["task_id"]
+        if task_id in group["task_ids"]:
+            continue
+        group["task_ids"].append(task_id)
+        group["evidence"].extend({"task_id": task_id, "split": "dev", "event": copy.deepcopy(event)}
+                                 for event in _failing_test_events(row))
+
+    return [Cluster(key=key, task_ids=sorted(group["task_ids"]), evidence=group["evidence"])
+            for key, group in sorted(groups.items())
+            if len(group["task_ids"]) >= min_size and len(group["evidence"]) >= 2]
