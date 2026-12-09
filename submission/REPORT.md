@@ -5,7 +5,7 @@
 | Mục | Ghi nhận |
 |---|---|
 | Mode và model thực dùng | _(điền)_ |
-| Lý do chọn ngưỡng trước val | _(điền)_ |
+| Lý do chọn ngưỡng trước val | Chốt trước khi có ứng viên và trước khi chạy val, để kết quả val không kéo ngưỡng theo. Val có 40 cặp, nên `min_net_gain = 4` (b − c ≥ 4, tức +10 pp) là mức tăng ròng đủ rõ so với dao động vài bài. `max_broken = 2` vì tăng ròng có thể che việc làm hỏng bài khác, nên vẫn giới hạn số bài v0 đạt mà v1 trượt. `max_protected_broken = 0`, `max_critical = 0`, `smoke_required = 3` là các mức cố định: không được làm hỏng bài quan trọng hay harness, và bản đích phải chạy được trước khi đổi `ACTIVE`. `max_token_increase_pct = 20` để không "cải thiện" bằng cách nhồi thêm chỉ dẫn dài. `require_significance = false` vì với 40 cặp, McNemar có ít sức mạnh khi b + c nhỏ; vẫn báo p và CI 90 % (alpha = 0,10) để người đọc tự đánh giá độ chắc chắn. |
 | Có dùng ứng viên mẫu hoặc sửa tay không | _(điền)_ |
 
 ## Bảng từ bằng chứng
