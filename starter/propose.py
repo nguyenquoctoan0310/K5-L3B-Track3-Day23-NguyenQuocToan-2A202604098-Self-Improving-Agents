@@ -1,8 +1,59 @@
+import json
+import shutil
 from pathlib import Path
 
 # Cho sẵn trong harness/proposals.py: schema Proposal, bộ đọc JSON nghiêm ngặt và
 # hàm ghi diff cùng metadata. Nên đọc trước khi viết hai hàm bên dưới.
 from harness.proposals import Proposal, parse_proposal, write_candidate_record
+
+SYSTEM_MESSAGE = (
+    "You improve a bugfix agent by changing exactly one configuration file. "
+    "Read the dev failure cards and the current config, then reply with exactly one JSON object "
+    "with the fields change_type, target_file, content, target_cluster, hypothesis, "
+    "predicted_delta_pp and predicted_token_change_pct. change_type is edit_prompt "
+    "(target_file system_prompt.md, content is the full new prompt), add_skill "
+    "(target_file skills/<name>.md, content is the new file) or add_memory "
+    "(target_file memory.jsonl, content is 1 to 5 JSON object lines). "
+    "Base every instruction on requirements visible in the dev issues; keep the change small."
+)
+EVENT_FIELDS = ("suite", "passed", "attempt", "failed_tags")
+
+
+def _read(path: Path) -> str:
+    return path.read_bytes().decode("utf-8")
+
+
+def _write(path: Path, text: str) -> None:
+    # Ghi byte để Windows không tự đổi LF thành CRLF.
+    path.write_bytes(text.encode("utf-8"))
+
+
+def _snapshot_config(config_dir: Path) -> dict:
+    config_dir = Path(config_dir)
+    config = {}
+    if (config_dir / "system_prompt.md").is_file():
+        config["system_prompt.md"] = _read(config_dir / "system_prompt.md")
+    skills = config_dir / "skills"
+    if skills.is_dir():
+        for item in sorted(skills.glob("*.md")):
+            if item.is_file() and not item.is_symlink():
+                config["skills/" + item.name] = _read(item)
+    if (config_dir / "memory.jsonl").is_file():
+        config["memory.jsonl"] = _read(config_dir / "memory.jsonl")
+    return config
+
+
+def _card(cluster: dict) -> dict:
+    events = []
+    for item in cluster.get("evidence") or []:
+        if not isinstance(item, dict):
+            continue
+        if item.get("split", "dev") != "dev":
+            raise ValueError("Evidence ngoài tập dev")
+        event = item.get("event")
+        if isinstance(event, dict):
+            events.append({key: event[key] for key in EVENT_FIELDS if key in event})
+    return {"key": cluster.get("key"), "count": len(cluster.get("task_ids") or []), "events": events}
 
 
 def build_reflection_prompt(clusters: list[dict], config_dir: Path, max_cards: int = 3) -> list[dict]:
@@ -19,7 +70,16 @@ def build_reflection_prompt(clusters: list[dict], config_dir: Path, max_cards: i
 
     Xem docs/GUIDE.md § CP3, docs/CONTRACTS.md § Proposer.
     """
-    raise NotImplementedError("TODO T3: build_reflection_prompt")
+    for cluster in clusters:
+        if not isinstance(cluster, dict) or cluster.get("split") != "dev":
+            raise ValueError("Chỉ nhận cụm thuộc tập dev")
+    limit = max(0, min(3, int(max_cards)))
+    cards = [_card(cluster) for cluster in clusters[:limit]]
+    payload = {"split": "dev", "cards": cards, "config": _snapshot_config(config_dir)}
+    return [
+        {"role": "system", "content": SYSTEM_MESSAGE},
+        {"role": "user", "content": json.dumps(payload, ensure_ascii=False, sort_keys=True)},
+    ]
 
 
 def make_candidate(proposal: Proposal, base_dir: Path, out_dir: Path) -> Path:
@@ -36,4 +96,40 @@ def make_candidate(proposal: Proposal, base_dir: Path, out_dir: Path) -> Path:
 
     Xem docs/GUIDE.md § CP3, docs/CONTRACTS.md § Proposer.
     """
-    raise NotImplementedError("TODO T3: make_candidate")
+    base_dir, out_dir = Path(base_dir), Path(out_dir)
+    if out_dir.exists() or out_dir.is_symlink():
+        raise ValueError("Thư mục ứng viên đã tồn tại")
+    if not proposal.content.strip():
+        raise ValueError("Thay đổi rỗng")
+    target = base_dir / proposal.target_file
+    before = _read(target) if target.is_file() else ""
+
+    if proposal.change_type == "edit_prompt":
+        if proposal.target_file != "system_prompt.md":
+            raise ValueError("edit_prompt chỉ sửa system_prompt.md")
+        after = proposal.content
+    elif proposal.change_type == "add_skill":
+        if target.exists():
+            raise ValueError("Skill đã tồn tại")
+        after = proposal.content
+    elif proposal.change_type == "add_memory":
+        if proposal.target_file != "memory.jsonl":
+            raise ValueError("add_memory chỉ sửa memory.jsonl")
+        lines = [line.strip() for line in proposal.content.strip().splitlines() if line.strip()]
+        if not lines or any(not isinstance(json.loads(line), dict) for line in lines):
+            raise ValueError("Memory cần đối tượng JSON")
+        prefix = before if not before or before.endswith("\n") else before + "\n"
+        after = prefix + "\n".join(lines) + "\n"
+    else:
+        raise ValueError("change_type không hợp lệ")
+
+    if after.replace("\r\n", "\n") == before.replace("\r\n", "\n"):
+        raise ValueError("Thay đổi rỗng")
+
+    out_dir.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copytree(base_dir, out_dir, ignore=shutil.ignore_patterns("__pycache__"))
+    destination = out_dir / proposal.target_file
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    _write(destination, after)
+    write_candidate_record(out_dir, proposal, before, after)
+    return out_dir

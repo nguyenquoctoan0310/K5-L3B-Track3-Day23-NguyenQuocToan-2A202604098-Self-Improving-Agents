@@ -1,8 +1,12 @@
 {
-  "target_cluster": "_(điền)_",
-  "hypothesis": "_(điền)_",
-  "lesson": "_(điền)_",
-  "evidence_task_ids": [],
-  "predicted_delta_pp": null,
-  "predicted_token_change_pct": null
+  "target_cluster": "chunk:edge_empty",
+  "hypothesis": "v0 repairs only the reported visible case and drops the other requirements stated in the issue. The v0 prompt has family rules for pagination, timestamps, money, names and settings, but none for chunking, deduplication or rolling windows, and these are the three dev clusters where every task passes the visible test but fails the evaluator (chunk:edge_empty, dedupe:edge_order, moving_average:edge_window).",
+  "lesson": "When chunking items into batches, reject empty input and a nonpositive size, and keep the final partial batch. When deduplicating, keep the first occurrence of each item in encounter order instead of sorting, and support unhashable list items. For rolling means, reject a nonpositive window and a window longer than the input, including empty input.",
+  "evidence_task_ids": [
+    "dev-chunk-50ce085b3a",
+    "dev-chunk-5a0b7d48d0",
+    "dev-chunk-f227677edf"
+  ],
+  "predicted_delta_pp": 20,
+  "predicted_token_change_pct": 8
 }
